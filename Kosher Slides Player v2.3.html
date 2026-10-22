@@ -1,0 +1,1506 @@
+<!DOCTYPE html>
+<html lang="en"><head><base href="https://964291981-atari-embeds.googleusercontent.com/embeds/8ba78a5061a5008d7a0bac8cfaf5dc0c/inner-frame-minified.html?jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.en.zhTT8Br0Ho8.O%2Fd%3D1%2Frs%3DAHpOoo-7LeULGjNQZRvhdu3G71akb6JY6A%2Fm%3D__features__" target="_blank">
+
+
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kosher Slides Player</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #1a1a1a;
+            color: #fff;
+            overflow: hidden;
+            -webkit-app-region: no-drag;
+        }
+
+        .player-container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            background: #000;
+        }
+
+        .header {
+            background: #2d2d2d;
+            padding: 8px 15px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid #404040;
+            transition: transform 0.3s ease;
+            -webkit-app-region: drag;
+        }
+
+        .header * {
+            -webkit-app-region: no-drag;
+        }
+
+        .player-container:fullscreen .header {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            transform: translateY(-100%);
+        }
+
+        .player-container:fullscreen .header.show {
+            transform: translateY(0);
+        }
+
+        /* 🛠️ FIX: Explicit class support for robust fullscreen styling */
+        .player-container.is-fullscreen .header {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            transform: translateY(-100%);
+        }
+
+        .player-container.is-fullscreen .header.show {
+            transform: translateY(0);
+        }
+
+        .player-container:-webkit-full-screen .header {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            transform: translateY(-100%);
+        }
+
+        .player-container:-webkit-full-screen .header.show {
+            transform: translateY(0);
+        }
+
+        .player-container:-moz-full-screen .header {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            transform: translateY(-100%);
+        }
+
+        .player-container:-moz-full-screen .header.show {
+            transform: translateY(0);
+        }
+
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .logo {
+            font-size: 20px;
+            font-weight: bold;
+            color: #4a90e2;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .logo-icon {
+            width: 32px;
+            height: 32px;
+            background: #4a90e2;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        .logo-icon::before {
+            content: '';
+            width: 0;
+            height: 0;
+            border-left: 8px solid white;
+            border-top: 6px solid transparent;
+            border-bottom: 6px solid transparent;
+            margin-left: 2px;
+        }
+
+        .logo-icon::after {
+            content: 'K';
+            position: absolute;
+            color: white;
+            font-size: 18px;
+            font-weight: bold;
+            right: 4px;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+
+        .filename {
+            color: #ccc;
+            font-size: 14px;
+        }
+
+        .version {
+            font-size: 11px;
+            color: #666;
+            margin-left: 5px;
+            background: #222;
+            padding: 2px 5px;
+            border-radius: 4px;
+            position: relative;
+            cursor: help;
+        }
+
+        /* Version Tooltip Styling */
+        .version-tooltip {
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #222;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 11px;
+            white-space: nowrap;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.2s, visibility 0.2s;
+            z-index: 1000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+            border: 1px solid #333;
+            pointer-events: none;
+            margin-top: 5px;
+        }
+
+        .version:hover .version-tooltip {
+            opacity: 1;
+            visibility: visible;
+        }
+
+        /* Credits Tooltip Styling */
+        .logo-text {
+            position: relative;
+            cursor: help;
+        }
+
+        .credits-tooltip {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            background: #222;
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 11px;
+            white-space: nowrap;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.2s, visibility 0.2s;
+            z-index: 1000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+            border: 1px solid #333;
+            pointer-events: none;
+            /* Create a hidden bridge so mouse doesn't leave hover area */
+            padding-top: 15px;
+            margin-top: -5px;
+            background-clip: padding-box;
+            /* Don't background the padding bridge */
+        }
+
+        .logo-text:hover .credits-tooltip {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+            /* Enable clicking */
+        }
+
+        .credits-tooltip a {
+            color: #4a90e2;
+            text-decoration: none;
+            font-weight: bold;
+        }
+
+        .credits-tooltip a:hover {
+            text-decoration: underline;
+            color: #5aa3e8;
+        }
+
+        .header-right {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .speed-control {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .speed-label {
+            font-size: 12px;
+            color: #999;
+        }
+
+        .speed-select {
+            background: #404040;
+            color: #fff;
+            border: 1px solid #555;
+            padding: 5px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            cursor: pointer;
+            outline: none;
+        }
+
+        .speed-select:hover {
+            background: #4a4a4a;
+        }
+
+        .speed-select:focus {
+            border-color: #4a90e2;
+        }
+
+        .header-btn {
+            background: #404040;
+            /* Darker background */
+            border: 1px solid #555;
+            color: #ccc;
+            cursor: pointer;
+            padding: 5px 10px;
+            border-radius: 4px;
+            font-size: 13px;
+            transition: background 0.2s, color 0.2s;
+        }
+
+        .header-btn:hover {
+            background: #4a4a4a;
+            /* Slightly lighter hover */
+            color: #fff;
+        }
+
+        /* DOWNLOAD BUTTON STYLING */
+        .download-btn {
+            background: #28a745;
+            /* Stronger Green */
+            border: 2px solid #28a745;
+            color: white;
+            padding: 8px 0;
+            /* Vertical padding */
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 16px;
+            /* Bigger font */
+            font-weight: 800;
+            /* Bolder */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            line-height: 1.2;
+            margin: 0 20px;
+            /* Horizontal spacing from other elements */
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+            transition: all 0.2s ease;
+            width: 100%;
+            /* Fill the container */
+            max-width: 500px;
+            /* But don't be ridiculous on wide screens */
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .download-btn:hover {
+            background: #34ce57;
+            border-color: #34ce57;
+            transform: translateY(-2px);
+            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.4);
+        }
+
+        .download-btn:active {
+            transform: translateY(1px);
+        }
+
+        .download-byline {
+            font-size: 11px;
+            font-weight: 600;
+            opacity: 0.95;
+            text-transform: none;
+            /* Keep natural case for readability */
+            margin-top: 2px;
+            letter-spacing: normal;
+        }
+
+        .video-area {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #000;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .upload-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: #0a0a0a;
+            z-index: 10;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+
+        .upload-overlay:hover {
+            background: #151515;
+        }
+
+        .upload-overlay.hidden {
+            display: none;
+        }
+
+        .upload-icon {
+            font-size: 80px;
+            margin-bottom: 20px;
+            opacity: 0.6;
+        }
+
+        .upload-text {
+            font-size: 20px;
+            color: #888;
+            margin-bottom: 10px;
+        }
+
+        .upload-subtext {
+            font-size: 14px;
+            color: #666;
+        }
+
+        /* Canvas display is controlled by JS (we set actual canvas.width/height there).
+           Make it display block so flex centering works; do not constrain with max-width/max-height. */
+        #videoCanvas {
+            display: block;
+        }
+
+        .controls-bar {
+            background: linear-gradient(to bottom, #2d2d2d, #252525);
+            padding: 10px 15px;
+            border-top: 1px solid #404040;
+            transition: transform 0.3s ease;
+        }
+
+        .player-container:fullscreen .controls-bar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            transform: translateY(100%);
+        }
+
+        .player-container:fullscreen .controls-bar.show {
+            transform: translateY(0);
+        }
+
+        .player-container:-webkit-full-screen .controls-bar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            transform: translateY(100%);
+        }
+
+        .player-container:-webkit-full-screen .controls-bar.show {
+            transform: translateY(0);
+        }
+
+        .player-container:-moz-full-screen .controls-bar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            transform: translateY(100%);
+        }
+
+        .player-container:-moz-full-screen .controls-bar.show {
+            transform: translateY(0);
+        }
+
+        /* 🛠️ FIX: Explicit class support for robust fullscreen styling */
+        .player-container.is-fullscreen .controls-bar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            z-index: 100;
+            transform: translateY(100%);
+        }
+
+        .player-container.is-fullscreen .controls-bar.show {
+            transform: translateY(0);
+        }
+
+        .progress-section {
+            margin-bottom: 12px;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 8px;
+            background: #404040;
+            border-radius: 4px;
+            cursor: pointer;
+            position: relative;
+        }
+
+        .progress-bar:hover .progress-fill {
+            background: #5aa3e8;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: #4a90e2;
+            border-radius: 4px;
+            width: 0%;
+            transition: width 0.1s;
+            position: relative;
+        }
+
+        .progress-handle {
+            position: absolute;
+            right: -6px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 12px;
+            height: 12px;
+            background: #fff;
+            border-radius: 50%;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        .progress-bar:hover .progress-handle {
+            opacity: 1;
+        }
+
+        .time-display {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            color: #999;
+            margin-top: 5px;
+        }
+
+        .controls-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 15px;
+        }
+
+        .controls-left,
+        .controls-right {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .control-btn {
+            background: transparent;
+            border: none;
+            color: #ccc;
+            cursor: pointer;
+            padding: 8px;
+            border-radius: 4px;
+            font-size: 18px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 36px;
+            transition: all 0.2s;
+        }
+
+        .control-btn:hover {
+            background: #404040;
+            color: #fff;
+            transform: scale(1.1);
+        }
+
+        .control-btn:active {
+            transform: scale(0.95);
+        }
+
+        .play-btn {
+            font-size: 24px;
+            min-width: 44px;
+            background: #4a90e2;
+            color: #fff;
+        }
+
+        .play-btn:hover {
+            background: #5aa3e8;
+        }
+
+        .volume-control {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .volume-slider {
+            width: 80px;
+            height: 8px;
+            /* Taller slider */
+            background: #404040;
+            border-radius: 4px;
+            cursor: pointer;
+            position: relative;
+        }
+
+        .volume-fill {
+            height: 100%;
+            background: #4a90e2;
+            border-radius: 4px;
+            width: 100%;
+            position: relative;
+            /* For handle positioning */
+            pointer-events: none;
+            /* Let clicks pass to slider */
+        }
+
+        .volume-handle {
+            position: absolute;
+            right: -6px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 12px;
+            height: 12px;
+            background: #fff;
+            border-radius: 50%;
+            cursor: grab;
+            z-index: 2;
+        }
+
+        .status-indicator {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 8px 15px;
+            border-radius: 6px;
+            font-size: 13px;
+            color: #fff;
+            z-index: 5;
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+        }
+
+        .status-indicator.show {
+            opacity: 1;
+        }
+
+        .fps-badge {
+            background: #4a90e2;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: bold;
+            color: #fff;
+        }
+
+        input[type="file"] {
+            display: none;
+        }
+
+        .player-container:fullscreen {
+            width: 100%;
+            height: 100%;
+            cursor: none;
+        }
+
+        .player-container:fullscreen.show-cursor {
+            cursor: default;
+        }
+
+        .player-container:-webkit-full-screen {
+            width: 100%;
+            height: 100%;
+            cursor: none;
+        }
+
+        .player-container:-webkit-full-screen.show-cursor {
+            cursor: default;
+        }
+
+        .player-container:-moz-full-screen {
+            width: 100%;
+            height: 100%;
+            cursor: none;
+        }
+
+        .player-container:-moz-full-screen.show-cursor {
+            cursor: default;
+        }
+
+        /* 🛠️ FIX: Explicit class support for robust fullscreen styling */
+        .player-container.is-fullscreen {
+            width: 100%;
+            height: 100%;
+            cursor: none;
+        }
+
+        .player-container.is-fullscreen.show-cursor {
+            cursor: default;
+        }
+
+        .tooltip {
+            position: relative;
+        }
+
+        .tooltip::after {
+            content: attr(data-tooltip);
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.9);
+            color: #fff;
+            padding: 5px 10px;
+            border-radius: 4px;
+            font-size: 11px;
+            white-space: nowrap;
+            opacity: 0;
+            pointer-events: none;
+            margin-bottom: 5px;
+            transition: opacity 0.2s;
+        }
+
+        .tooltip:hover::after {
+            opacity: 1;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="player-container" id="playerContainer">
+        <div class="header">
+            <div class="header-left">
+                <div class="logo">
+                    <div class="logo-icon"></div>
+                    <span class="logo-text">
+                        Kosher Slides Player
+                        <div class="credits-tooltip">
+                            Credit: <a href="https://www.ivelt.com/forum/viewtopic.php?p=6377161#p6377161" target="_blank">"Thank you" on Ivelt</a>
+                        </div>
+                    </span>
+                    <span class="version">
+                        v2.3
+                        <div class="version-tooltip">
+                            Released: Dec 11, 2025<br>
+                            Fixed: Fullscreen black space issue
+                        </div>
+                    </span>
+                </div>
+                <div class="filename" id="filename">No file loaded</div>
+            </div>
+
+            
+
+            <div class="header-right">
+                <div class="speed-control">
+                    <span class="speed-label">Slide Speed:</span>
+                    <select class="speed-select" id="speedSelect">
+                        <option value="500">0.5 seconds</option>
+                        <option value="1000">1 second</option>
+                        <option value="1500">1.5 seconds</option>
+                        <option value="2000" selected="">2 seconds</option>
+                        <option value="2500">2.5 seconds</option>
+                        <option value="3000">3 seconds</option>
+                    </select>
+                </div>
+                <span class="fps-badge" id="fpsBadge">0.5 FPS MODE</span>
+                <button class="header-btn" id="openFileBtn">
+                    📁 Open File
+                </button>
+            </div>
+        </div>
+
+        <div class="video-area">
+            <div class="upload-overlay" id="uploadOverlay">
+                    <div class="upload-icon">📂</div>
+                    <div class="upload-text">Click anywhere to browse</div>
+                    <div class="upload-subtext">or drag video file here (Ctrl+O)</div>
+                </div>
+
+            <canvas id="videoCanvas"></canvas>
+
+            <div class="status-indicator" id="statusIndicator">Ready</div>
+        </div>
+
+        <div class="controls-bar">
+            <div class="progress-section">
+                <div class="progress-bar" id="progressBar">
+                    <div class="progress-fill" id="progressFill" style="width: 0%;">
+                        <div class="progress-handle"></div>
+                    </div>
+                </div>
+                <div class="time-display">
+                    <span id="currentTime">0:00</span>
+                    <span id="duration">0:00</span>
+                </div>
+            </div>
+
+            <div class="controls-row">
+                <div class="controls-left">
+                    <button class="control-btn play-btn tooltip" id="playBtn" data-tooltip="Play (Space)">
+                        <span id="playIcon">▶</span>
+                    </button>
+                    <button class="control-btn tooltip" id="stopBtn" data-tooltip="Stop">
+                        ⏹
+                    </button>
+                    <button class="control-btn tooltip" id="skipBackBtn" data-tooltip="Back 10s (←)">
+                        ⏮
+                    </button>
+                    <button class="control-btn tooltip" id="skipForwardBtn" data-tooltip="Forward 10s (→)">
+                        ⏭
+                    </button>
+                    <button class="control-btn tooltip" id="prevFrameBtn" data-tooltip="Previous Frame (,)">
+                        ⏪
+                    </button>
+                    <button class="control-btn tooltip" id="nextFrameBtn" data-tooltip="Next Frame (.)">
+                        ⏩
+                    </button>
+                    <button class="control-btn tooltip" id="fullscreenBtn" data-tooltip="Fullscreen (F)">
+                        ⛶
+                    </button>
+                </div>
+
+                <div class="controls-right">
+                    <div class="volume-control">
+                        <button class="control-btn tooltip" id="volumeBtn" data-tooltip="Mute (M)">
+                            🔊
+                        </button>
+                        <div class="volume-slider" id="volumeSlider">
+                            <div class="volume-fill" id="volumeFill">
+                                <div class="volume-handle" id="volumeHandle"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <input type="file" id="videoInput" accept="video/*,.mkv,.avi,.wmv,.mov,.flv,.mp4,.webm,.ogg">
+    </div>
+
+    <script>
+        const uploadOverlay = document.getElementById('uploadOverlay');
+        const videoInput = document.getElementById('videoInput');
+        const canvas = document.getElementById('videoCanvas');
+        const ctx = canvas.getContext('2d');
+        const playerContainer = document.getElementById('playerContainer');
+        const filenameEl = document.getElementById('filename');
+        const statusIndicator = document.getElementById('statusIndicator');
+        const openFileBtn = document.getElementById('openFileBtn');
+
+        const playBtn = document.getElementById('playBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const playIcon = document.getElementById('playIcon');
+        const skipBackBtn = document.getElementById('skipBackBtn');
+        const skipForwardBtn = document.getElementById('skipForwardBtn');
+        const prevFrameBtn = document.getElementById('prevFrameBtn');
+        const nextFrameBtn = document.getElementById('nextFrameBtn');
+        const progressBar = document.getElementById('progressBar');
+        const progressFill = document.getElementById('progressFill');
+        const currentTimeEl = document.getElementById('currentTime');
+        const durationEl = document.getElementById('duration');
+        const volumeBtn = document.getElementById('volumeBtn');
+        const volumeSlider = document.getElementById('volumeSlider');
+        const volumeFill = document.getElementById('volumeFill');
+        const volumeHandle = document.getElementById('volumeHandle');
+        const fullscreenBtn = document.getElementById('fullscreenBtn');
+        const speedSelect = document.getElementById('speedSelect');
+        const fpsBadge = document.getElementById('fpsBadge');
+        const header = document.querySelector('.header');
+        const controlsBar = document.querySelector('.controls-bar');
+
+        let video = null;
+        let isPlaying = false;
+        let frameInterval = null;
+        let isMuted = false;
+        let slideSpeed = 2000;
+        let hideControlsTimeout = null;
+        let isFullscreen = false;
+        let lastVolume = 1;
+        let isVolumeDragging = false;
+
+        // --- DOWNLOAD SELF LOGIC ---
+        // --- DOWNLOAD SELF LOGIC ---
+        function downloadOfflinePlayer() {
+            // Clone the entire document
+            const clone = document.documentElement.cloneNode(true);
+
+            // --- CLEANUP: Reset UI logic to default state ---
+
+            // 1. Remove Download Button
+            const btn = clone.querySelector('#downloadContainer');
+            if (btn) btn.parentElement.remove();
+
+            // 2. Reset Upload Overlay
+            const overlay = clone.querySelector('#uploadOverlay');
+            if (overlay) {
+                overlay.classList.remove('hidden');
+                overlay.innerHTML = `
+                    <div class="upload-icon">📂</div>
+                    <div class="upload-text">Click anywhere to browse</div>
+                    <div class="upload-subtext">or drag video file here (Ctrl+O)</div>
+                `;
+            }
+
+            // 3. Reset Filename
+            const fn = clone.querySelector('#filename');
+            if (fn) fn.textContent = "No file loaded";
+
+            // 4. Reset Timeline & Time
+            const cTime = clone.querySelector('#currentTime');
+            if (cTime) cTime.textContent = "0:00";
+            const dur = clone.querySelector('#duration');
+            if (dur) dur.textContent = "0:00";
+            const pFill = clone.querySelector('#progressFill');
+            if (pFill) pFill.style.width = "0%";
+
+            // 5. Reset Play Button
+            const pIcon = clone.querySelector('#playIcon');
+            if (pIcon) pIcon.textContent = "▶";
+
+            // 6. Reset Status
+            const status = clone.querySelector('#statusIndicator');
+            if (status) {
+                status.textContent = "Ready";
+                status.classList.remove('show');
+            }
+
+            // 7. Reset Header Visibility (in case fullscreen hid it)
+            const head = clone.querySelector('.header');
+            if (head) {
+                head.style.removeProperty('display');
+                head.classList.remove('show');
+            }
+
+            // 8. Clean Canvas (Attributes only, content isn't cloned)
+            const cvs = clone.querySelector('#videoCanvas');
+            if (cvs) {
+                // Reset to CSS-driven size or default
+                cvs.removeAttribute('width');
+                cvs.removeAttribute('height');
+                cvs.style.removeProperty('width');
+                cvs.style.removeProperty('height');
+            }
+
+            // Serialize
+            const htmlContent = "<!DOCTYPE html>\n" + clone.outerHTML;
+
+            // Create Blob and Download
+            const blob = new Blob([htmlContent], { type: "text/html" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "Kosher Slides Player v2.3.html";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        // Electron API integration
+        if (window.electronAPI) {
+            window.electronAPI.onLoadVideo((filePath) => {
+                loadVideoFile(filePath);
+            });
+
+            window.electronAPI.onPlaybackControl((action) => {
+                switch (action) {
+                    case 'toggle': togglePlay(); break;
+                    case 'stop': stop(); break;
+                    case 'skip-back': skip(-10); break;
+                    case 'skip-forward': skip(10); break;
+                }
+            });
+        }
+
+        function showStatus(message, duration = 2000) {
+            statusIndicator.textContent = message;
+            statusIndicator.classList.add('show');
+            setTimeout(() => {
+                statusIndicator.classList.remove('show');
+            }, duration);
+        }
+
+        function loadVideoFile(filePath, optionalName = null) {
+            showStatus('⏳ Loading video...');
+
+            if (video) {
+                video.pause();
+                // Check if it's a blob URL before revoking
+                if (video.src && video.src.startsWith('blob:')) {
+                    URL.revokeObjectURL(video.src);
+                }
+            }
+
+            video = document.createElement('video');
+
+            // 🛠️ FIX 1: Correctly handle file paths from the native Electron dialog
+            if (window.electronAPI && filePath && !filePath.startsWith('blob:')) {
+                // Convert the local path to a file:// URL that the renderer can use
+                video.src = new URL(`file://${filePath}`).href;
+            } else if (filePath) {
+                // Use the path directly (for browser/drag-and-drop blob URLs)
+                video.src = filePath;
+            } else {
+                return;
+            }
+
+            video.preload = 'auto';
+            video.volume = lastVolume;
+
+            // Add listeners immediately after creation
+            video.addEventListener('ended', handleVideoEnd);
+            video.addEventListener('timeupdate', updateProgress);
+
+            // 🛠️ FIX: Instant Start - Force first frame
+            video.addEventListener('canplay', () => {
+                if (video) {
+                    video.currentTime = 0;
+                    drawFrame();
+                }
+            }, { once: true });
+
+            video.addEventListener('loadedmetadata', () => {
+                // Use resizeCanvas instead of fixed canvas size so it scales for fullscreen/window resize
+                resizeCanvas();
+
+                uploadOverlay.classList.add('hidden');
+                // Use a fallback for filename extraction
+                let filename;
+                if (optionalName) {
+                    filename = optionalName;
+                } else {
+                    filename = filePath.split(/[\\/]/).pop() || 'Video Loaded';
+                }
+
+                durationEl.textContent = formatTime(video.duration);
+
+                // 🛠️ FIX: Detect Audio-Only (Unsupported Video Codec)
+                if (video.videoWidth === 0 || video.videoHeight === 0) {
+                    filenameEl.textContent = '⚠️ Audio Only - Video Codec Not Supported';
+                    // Manually start playback without valid video dimensions
+                    video.play();
+                    isPlaying = true;
+                    playIcon.textContent = '⏸';
+
+                    showStatus('⚠️ Audio playing (Video codec not supported)', 4000);
+
+                    // Clear canvas to black
+                    ctx.fillStyle = '#000';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                    if (frameInterval) clearInterval(frameInterval);
+                } else {
+                    filenameEl.textContent = filename;
+                    // Standard visual playback start
+                    showStatus('✅ Video loaded - Ready to play');
+                    drawFrame();
+                    play(); // Autoplay normally
+                }
+            });
+
+            video.onerror = (e) => {
+                let msg = '❌ Error loading video.';
+                let shortMsg = 'Error Loading Video';
+
+                if (video.error && video.error.code === 4) {
+                    msg = '❌ Format not supported. Please use MP4, WebM, or MKV.';
+                    shortMsg = 'Format Not Supported';
+                }
+
+                showStatus(msg, 5000);
+                console.error('Video loading error:', e);
+                video = null;
+
+                // Show Prominent Error Overlay
+                uploadOverlay.classList.remove('hidden');
+                uploadOverlay.innerHTML = `
+                    <div class="upload-icon" style="color: #ff4444; opacity: 1;">⚠️</div>
+                    <div class="upload-text" style="color: #ff4444;">Format Not Supported</div>
+                    <div class="upload-subtext">Click to try another file (MP4/WebM/MKV)</div>
+                `;
+                filenameEl.textContent = shortMsg;
+            };
+        }
+
+        function resizeCanvas() {
+            if (!video) return;
+
+            const area = document.querySelector('.video-area');
+            const w = area.clientWidth;
+            const h = area.clientHeight;
+
+            const videoRatio = video.videoWidth / video.videoHeight || 16 / 9;
+            const areaRatio = w / h;
+
+            if (areaRatio > videoRatio) {
+                canvas.height = h;
+                canvas.width = Math.round(h * videoRatio);
+            } else {
+                canvas.width = w;
+                canvas.height = Math.round(w / videoRatio);
+            }
+            drawFrame();
+        }
+
+
+        function drawFrame() {
+            if (!video || video.paused || video.ended) return;
+
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        }
+
+        function play() {
+            if (!video) {
+                showStatus('❌ No video loaded');
+                return;
+            }
+
+            video.play();
+            isPlaying = true;
+            playIcon.textContent = '⏸';
+
+            const speedText = (slideSpeed / 1000).toFixed(1);
+            showStatus(`▶ Playing - 1 frame per ${speedText}s`);
+
+            if (frameInterval) {
+                clearInterval(frameInterval);
+            }
+            frameInterval = setInterval(drawFrame, slideSpeed);
+            drawFrame();
+        }
+
+        function pause() {
+            if (!video) return;
+
+            video.pause();
+            isPlaying = false;
+            playIcon.textContent = '▶';
+            showStatus('⏸ Paused');
+
+            if (frameInterval) {
+                clearInterval(frameInterval);
+            }
+        }
+
+        function stop() {
+            if (!video) return;
+
+            pause();
+            video.currentTime = 0;
+            drawFrame();
+            showStatus('⏹ Stopped');
+        }
+
+        function togglePlay() {
+            if (isPlaying) {
+                pause();
+            } else {
+                play();
+            }
+        }
+
+        function skip(seconds) {
+            if (!video) return;
+            video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + seconds));
+            drawFrame();
+            showStatus(`${seconds > 0 ? '⏩' : '⏪'} ${Math.abs(seconds)}s`);
+        }
+
+        function frameStep(direction) {
+            if (!video) return;
+            const wasPaused = !isPlaying;
+            if (isPlaying) pause();
+            video.currentTime += direction;
+            drawFrame();
+            showStatus(direction > 0 ? '⏩ Next Frame' : '⏪ Previous Frame');
+        }
+
+        function toggleMute() {
+            if (!video) return;
+
+            if (video.muted) {
+                // Unmute: Restore last volume or default to 1
+                setVolume(lastVolume > 0 ? lastVolume : 1);
+                showStatus('🔊 Unmuted');
+            } else {
+                // Mute: Save current volume and set to 0
+                lastVolume = video.volume;
+                video.muted = true;
+                isMuted = true;
+                volumeFill.style.width = '0%';
+                volumeBtn.textContent = '🔇';
+                showStatus('🔇 Muted');
+            }
+        }
+
+        function setVolume(level) {
+            if (!video) return;
+
+            const newLevel = Math.max(0, Math.min(1, level));
+
+            // Set video properties
+            video.volume = newLevel;
+            video.muted = (newLevel === 0);
+            isMuted = video.muted;
+
+            // Update UI
+            volumeFill.style.width = (newLevel * 100) + '%';
+            if (newLevel === 0) {
+                volumeBtn.textContent = '🔇';
+            } else {
+                volumeBtn.textContent = '🔊';
+            }
+
+            // Save for mute/unmute restoration
+            if (newLevel > 0) {
+                lastVolume = newLevel;
+            }
+        }
+
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                playerContainer.requestFullscreen();
+                isFullscreen = true;
+                fullscreenBtn.textContent = '⛶';
+                showStatus('⛶ Fullscreen - Move mouse to show controls');
+                // Resize canvas for fullscreen
+                showStatus('⛶ Fullscreen - Move mouse to show controls');
+                // Trigger multiple resizes to catch layout settling
+                setTimeout(resizeCanvas, 50);
+                setTimeout(resizeCanvas, 200);
+                setTimeout(resizeCanvas, 500);
+            } else {
+                document.exitFullscreen();
+                isFullscreen = false;
+                fullscreenBtn.textContent = '⛶';
+                showStatus('⛶ Exit Fullscreen');
+                header.classList.remove('show');
+                controlsBar.classList.remove('show');
+                playerContainer.classList.remove('show-cursor');
+                // Trigger multiple resizes to catch layout settling
+                setTimeout(resizeCanvas, 50);
+                setTimeout(resizeCanvas, 200);
+            }
+        }
+
+        function showControls() {
+            if (header.classList.contains('show')) {
+                // Reset timer if already showing
+                if (hideControlsTimeout) clearTimeout(hideControlsTimeout);
+            }
+
+            if (uploadOverlay.classList.contains('hidden')) {
+                header.classList.add('show');
+                controlsBar.classList.add('show');
+                playerContainer.classList.add('show-cursor');
+            }
+
+            if (hideControlsTimeout) {
+                clearTimeout(hideControlsTimeout);
+            }
+
+            // Only hide controls automatically in fullscreen
+            if (isFullscreen) {
+                hideControlsTimeout = setTimeout(() => {
+                    header.classList.remove('show');
+                    controlsBar.classList.remove('show');
+                    playerContainer.classList.remove('show-cursor');
+                }, 3000);
+            }
+        }
+
+        function handleVideoEnd() {
+            pause();
+            showStatus('✅ Video finished');
+        }
+
+        function updateProgress() {
+            if (!video) return;
+
+            const progress = (video.currentTime / video.duration) * 100;
+            progressFill.style.width = progress + '%';
+            currentTimeEl.textContent = formatTime(video.currentTime);
+        }
+
+        function formatTime(seconds) {
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            const s = Math.floor(seconds % 60);
+
+            const hDisplay = h > 0 ? h + ':' : '';
+            const mDisplay = m.toString().padStart(2, '0') + ':';
+            const sDisplay = s.toString().padStart(2, '0');
+
+            return `${hDisplay}${mDisplay}${sDisplay}`;
+        }
+
+        playBtn.addEventListener('click', togglePlay);
+        stopBtn.addEventListener('click', stop);
+        skipBackBtn.addEventListener('click', () => skip(-10));
+        skipForwardBtn.addEventListener('click', () => skip(10));
+        prevFrameBtn.addEventListener('click', () => frameStep(-1));
+        nextFrameBtn.addEventListener('click', () => frameStep(1));
+        volumeBtn.addEventListener('click', toggleMute);
+        fullscreenBtn.addEventListener('click', toggleFullscreen);
+
+        speedSelect.addEventListener('change', (e) => {
+            slideSpeed = parseInt(e.target.value);
+            const speedText = (slideSpeed / 1000).toFixed(1);
+            const fps = (1000 / slideSpeed).toFixed(2);
+            fpsBadge.textContent = `${fps} FPS MODE`;
+            showStatus(`⏱️ Slide speed: 1 frame per ${speedText}s`);
+
+            if (isPlaying) {
+                clearInterval(frameInterval);
+                frameInterval = setInterval(drawFrame, slideSpeed);
+            }
+        });
+
+        progressBar.addEventListener('click', (e) => {
+            if (!video) return;
+            const rect = progressBar.getBoundingClientRect();
+            const pos = (e.clientX - rect.left) / rect.width;
+            video.currentTime = pos * video.duration;
+            drawFrame();
+        });
+
+        // --- Volume Slider Drag Logic ---
+        function doVolumeDrag(e) {
+            if (!video) return;
+            const rect = volumeSlider.getBoundingClientRect();
+            let clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            let pos = (clientX - rect.left) / rect.width;
+            setVolume(pos);
+        }
+
+        volumeSlider.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            isVolumeDragging = true;
+            doVolumeDrag(e);
+            document.addEventListener('mousemove', doVolumeDrag);
+            document.addEventListener('mouseup', () => {
+                isVolumeDragging = false;
+                document.removeEventListener('mousemove', doVolumeDrag);
+            });
+        });
+
+        document.addEventListener('keydown', (e) => {
+            // 🛠️ FIX 6: Add Ctrl+O/Cmd+O shortcut
+            if ((e.ctrlKey || e.metaKey) && (e.key === 'o' || e.key === 'O')) {
+                e.preventDefault();
+                handleFileOpen();
+                return;
+            }
+
+            if (!video) return;
+
+            switch (e.key) {
+                case ' ':
+                    e.preventDefault();
+                    togglePlay();
+                    break;
+                case 'ArrowLeft':
+                    e.preventDefault();
+                    skip(-10);
+                    break;
+                case 'ArrowRight':
+                    e.preventDefault();
+                    skip(10);
+                    break;
+                case 'ArrowUp':
+                    e.preventDefault();
+                    setVolume(Math.min(1, video.volume + 0.1));
+                    break;
+                case 'ArrowDown':
+                    e.preventDefault();
+                    setVolume(Math.max(0, video.volume - 0.1));
+                    break;
+                case ',':
+                    e.preventDefault();
+                    frameStep(-1);
+                    break;
+                case '.':
+                    e.preventDefault();
+                    frameStep(1);
+                    break;
+                case 'f':
+                case 'F':
+                    e.preventDefault();
+                    toggleFullscreen();
+                    break;
+                case 'm':
+                case 'M':
+                    e.preventDefault();
+                    toggleMute();
+                    break;
+            }
+        });
+
+        playerContainer.addEventListener('mousemove', showControls);
+
+        // Resize canvas when window changes size or fullscreen changes
+        window.addEventListener('resize', resizeCanvas);
+
+        // 🛠️ FIX 7: Use JavaScript to control header display property during fullscreen
+        document.addEventListener('fullscreenchange', handleFullscreenChange);
+        document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+        document.addEventListener('mozfullscreenchange', handleFullscreenChange);
+
+        function handleFullscreenChange() {
+            isFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+
+            if (isFullscreen) {
+                // Forcefully hide the header (the draggable region) to enable click-through
+                header.style.display = 'none';
+                playerContainer.classList.add('is-fullscreen');
+            } else {
+                // Restore default display style
+                header.style.display = 'flex'; // Restore the display property
+                header.classList.remove('show');
+                controlsBar.classList.remove('show');
+                playerContainer.classList.remove('show-cursor');
+                playerContainer.classList.remove('is-fullscreen');
+            }
+
+            // Trigger multiple resizes to handle transition animations
+            setTimeout(resizeCanvas, 50);
+            setTimeout(resizeCanvas, 200);
+            setTimeout(resizeCanvas, 500);
+        }
+
+        // 🛠️ FIX 8: Add ResizeObserver for robust layout tracking
+        const resizeObserver = new ResizeObserver(() => {
+            requestAnimationFrame(resizeCanvas);
+        });
+        resizeObserver.observe(playerContainer);
+
+        function handleFileOpen() {
+            // Trigger the hidden file input
+            videoInput.click();
+        }
+
+        openFileBtn.addEventListener('click', handleFileOpen);
+
+        // Add missing uploadOverlay listener
+        uploadOverlay.addEventListener('click', handleFileOpen);
+
+        // --- Global Drag & Drop Handling (Window) ---
+        window.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            // Show some visual feedback on the container if needed
+            playerContainer.style.borderColor = '#4a90e2';
+        });
+
+        window.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            // Remove feedback if leaving the window/container
+            if (e.relatedTarget === null) {
+                playerContainer.style.borderColor = 'transparent';
+            }
+        });
+
+        window.addEventListener('drop', (e) => {
+            e.preventDefault();
+            playerContainer.style.borderColor = 'transparent';
+
+            // Reset overlay to default state in case it was showing error
+            uploadOverlay.innerHTML = `
+                <div class="upload-icon">📂</div>
+                <div class="upload-text">Click anywhere to browse</div>
+                <div class="upload-subtext">or drag video file here (Ctrl+O)</div>
+            `;
+
+            if (e.dataTransfer.files.length > 0) {
+                const file = e.dataTransfer.files[0];
+                if (window.electronAPI && file.path) {
+                    loadVideoFile(file.path, file.name);
+                } else {
+                    loadVideoFile(URL.createObjectURL(file), file.name);
+                }
+            }
+        });
+
+        // --- Mouse Wheel Volume Control ---
+        playerContainer.addEventListener('wheel', (e) => {
+            if (!video) return;
+
+            // Avoid conflict with other scrollable elements if any
+            if (e.target.closest('#speedSelect')) return;
+
+            e.preventDefault();
+
+            // direction: > 0 is down (decrease), < 0 is up (increase)
+            const delta = Math.sign(e.deltaY);
+            // Adjust by 5%
+            const newVol = Math.max(0, Math.min(1, video.volume - (delta * 0.05)));
+
+            setVolume(newVol);
+            showStatus(`🔊 Volume: ${Math.round(newVol * 100)}%`);
+        });
+
+        // 🛠️ FIX: Add click handler to the video area to re-enable play/pause
+        playerContainer.addEventListener('click', (e) => {
+            // Prevent interference if clicking the overlay, controls, or header
+            if (uploadOverlay.classList.contains('hidden') && !e.target.closest('.header') && !e.target.closest('.controls-bar')) {
+                togglePlay();
+            }
+        });
+
+        // 🛠️ FIX: Add double-click handler for fullscreen
+        playerContainer.addEventListener('dblclick', (e) => {
+            if (uploadOverlay.classList.contains('hidden') && !e.target.closest('.header') && !e.target.closest('.controls-bar')) {
+                toggleFullscreen();
+            }
+        });
+
+        videoInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                const file = e.target.files[0];
+
+                if (window.electronAPI && file.path) {
+                    loadVideoFile(file.path, file.name);
+                } else {
+                    loadVideoFile(URL.createObjectURL(file), file.name);
+                }
+            }
+        });
+
+
+
+        // Initial setup
+        resizeCanvas();
+
+        // --- Init Tooltip Fix via JS (Optional, kept in CSS) --- 
+    </script>
+
+
+</body></html>
