@@ -74,6 +74,7 @@ function Wait-Key {
 }
 
 function Stop-Script([int]$code) {
+    Stop-Estimate $sizeEstimate
     try { [Console]::ResetColor() } catch { }
     exit $code
 }
@@ -92,6 +93,37 @@ function Format-Time([double]$seconds) {
     return ('{0:00}:{1:00}:{2:00}' -f [Math]::Floor($t.TotalHours), $t.Minutes, $t.Seconds)
 }
 
+function Format-Left([double]$seconds) {
+    # the time that is left, in words: "about 12 minutes"
+    if ($seconds -lt 50) { return 'less than a minute' }
+    $minutes = [int][Math]::Round($seconds / 60)
+    if ($minutes -le 1)  { return 'about 1 minute' }
+    if ($minutes -lt 60) { return "about $minutes minutes" }
+    $hours = [int][Math]::Floor($minutes / 60)
+    $text = "about $hours hour"
+    if ($hours -gt 1) { $text += 's' }
+    if (($minutes % 60) -gt 0) { $text += " $($minutes % 60) min" }
+    return $text
+}
+
+function Format-Size([double]$bytes) {
+    $mb = $bytes / 1MB
+    if ($mb -ge 1000) { return (($mb / 1024).ToString('0.0', $inv) + ' GB') }
+    if ($mb -ge 100)  { return "$([Math]::Round($mb / 5) * 5) MB" }
+    if ($mb -ge 10)   { return "$([Math]::Round($mb)) MB" }
+    return ($mb.ToString('0.#', $inv) + ' MB')
+}
+
+function Join-Arguments([string[]]$arguments) {
+    # One command line for Windows: quotes around every argument that has a space in it.
+    return (($arguments | ForEach-Object {
+        if ($_ -eq '' -or $_ -match '[\s"]') { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' } else { $_ }
+    }) -join ' ')
+}
+
+# MPEG/DVD/TV files can't hold one picture every few seconds, so their slides are saved as MP4.
+$mpegTypes = @('.mpg', '.mpeg', '.vob', '.ts', '.m2ts', '.mts')
+
 # ---------------------------------------------------------------------------
 #  FFmpeg: finding it, asking it about a video, and the automatic update
 # ---------------------------------------------------------------------------
@@ -109,7 +141,7 @@ function Invoke-FFmpegText([string[]]$arguments) {
     # Runs ffmpeg quietly and returns everything it reports.
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = $ffmpeg
-    $psi.Arguments = (($arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ')
+    $psi.Arguments = Join-Arguments $arguments
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardError = $true
@@ -142,6 +174,14 @@ function Get-MediaInfo([string]$path) {
         }
     } catch { }
     return $info
+}
+
+$mediaInfoKept = @{}
+function Get-MediaInfoOnce([string]$path) {
+    # The same answer for the same video, without asking ffmpeg again.
+    if (-not $ffmpeg) { return (Get-MediaInfo $path) }
+    if (-not $mediaInfoKept.ContainsKey($path)) { $mediaInfoKept[$path] = Get-MediaInfo $path }
+    return $mediaInfoKept[$path]
 }
 
 function Get-FFmpegVersion([string]$exe) {
@@ -536,6 +576,294 @@ function Build-AnimGraph([double]$spf, [int]$width, [int]$height, [string]$setDa
 #  Making the slides of one video
 # ---------------------------------------------------------------------------
 
+function Get-AnimProblem([double]$spf, [hashtable]$info) {
+    # Why the pictures of this video can't come in moving, or nothing when they can.
+    if ($info.Width -le 0 -or $info.Height -le 0) {
+        return 'The picture size of this video could not be read, so the pictures will come in without moving.'
+    }
+    if (($spf * $outFps) -lt ((Get-AnimFrames $spf) + 3)) {
+        return 'The pictures change too quickly to come in moving, so they will come in without moving.'
+    }
+    return $null
+}
+
+function Get-EncodeArgs([string]$source, [double]$start, [double]$length, [double]$spf, [string]$graph, [string]$setDar, [string]$target, [double]$readAhead = 0) {
+    # What ffmpeg is told for one new file: where in the video to start, how long, and how to make the slides.
+    # ($readAhead: seconds of video to read past the end, so the last picture of a short piece has a next one to bring in.)
+    $list = @()
+    if ($start -gt 0)  { $list += @('-ss', (N $start)) }
+    if ($length -gt 0) { $list += @('-t', (N ($length + $readAhead))) }
+    $list += @('-i', $source)
+    if ($graph) {
+        $list += @('-filter_complex', $graph, '-r', "$outFps")
+        if ($length -gt 0) { $list += @('-t', (N $length)) }
+    } else {
+        # Keep one frame every $spf seconds (the fps filter works it out from the video's own timing),
+        # then repeat it at a normal 25 frames a second. With only one frame every few seconds, Windows Media Player
+        # skips the first slides and shows nothing for about 6 seconds. The repeats cost almost nothing in size.
+        $list += @('-vf', "fps=1/$(N $spf),fps=$outFps$setDar")
+    }
+    # Nearly every frame is a copy of the one before, so the quick preset costs no quality here.
+    # crf 21 with it gives about the same picture quality and file size as ffmpeg's defaults, in less time.
+    $list += @('-preset', 'veryfast', '-crf', '21')
+    # Each slide starts with a keyframe and there are no B-frames, so the first slide shows at 0 and you can jump to any slide.
+    $framesPerSlide = [int][Math]::Max(1, [Math]::Round($outFps * $spf))
+    $list += @('-bf', '0', '-g', "$framesPerSlide", '-force_key_frames', "expr:gte(t,n_forced*$(N $spf))", $target)
+    return $list
+}
+
+function Invoke-Encode([string[]]$arguments, [hashtable]$progress) {
+    # Runs ffmpeg for one new file. ffmpeg reports where it is twice a second; from that comes
+    # the line that shows how much is done and about how long is left.
+    #   $progress: Total = seconds of video in all the files of this video, Before = seconds already done
+    #              in earlier files, Part = seconds in this file, Worked = seconds of work on earlier files
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $ffmpeg
+    $psi.Arguments = Join-Arguments $arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($psi)
+
+    $clock = $null          # starts with the first report, so a question ffmpeg asks first is not counted
+    $position = 0.0
+    $shown = $false
+    while ($null -ne ($line = $process.StandardOutput.ReadLine())) {
+        # the number of pictures made so far (the time ffmpeg reports follows the sound, which runs ahead and jumps)
+        if ($line -match '^frame=\s*(\d+)') { $position = [Math]::Max($position, [double]$Matches[1] / $outFps); continue }
+        if ($line -notlike 'progress=*') { continue }
+        if (-not $clock) { $clock = [Diagnostics.Stopwatch]::StartNew() }
+        $worked = $progress.Worked + $clock.Elapsed.TotalSeconds
+        if ($progress.Total -gt 0) {
+            $inPart = $position
+            if ($progress.Part -gt 0) { $inPart = [Math]::Min($position, $progress.Part) }
+            $done = $progress.Before + $inPart
+            if ($line -eq 'progress=end') { $done = $progress.Before + $progress.Part }
+            if ($done -ge ($progress.Total - 0.5)) {
+                $text = "    100%   it took $(Format-Time $worked)"
+            } else {
+                $left = 'working out how long is left...'
+                if ($worked -ge 4 -and $done -ge 1) { $left = (Format-Left (($progress.Total - $done) * $worked / $done)) + ' left' }
+                $text = '    {0,3}%   {1}' -f [int][Math]::Floor(100 * $done / $progress.Total), $left
+            }
+        } else {
+            $text = "    $(Format-Time $position) of the video done"
+        }
+        Write-Host -NoNewline ("`r" + $text.PadRight(64))
+        $shown = $true
+    }
+    $process.WaitForExit()
+    if ($shown) { Write-Host '' }
+    if ($clock) { $progress.Worked += $clock.Elapsed.TotalSeconds }
+    return $process.ExitCode
+}
+
+# ---------------------------------------------------------------------------
+#  How big the new file will be
+# ---------------------------------------------------------------------------
+#  While the menu is on the screen, a few short pieces of the video are made into slides
+#  for real, quietly. How big they come out tells how big the whole
+#  new file will be. A first size shows after the first pieces and gets better with every piece.
+#  Nothing waits for it: pressing Enter stops it.
+
+$estimatePieces = 10
+if ($auto['pieces']) { $estimatePieces = [int]$auto['pieces'] }
+# how many of them are made at the same time: more on a computer with many cores
+$estimateAtOnce = [int][Math]::Max(1, [Math]::Min(2, [Math]::Floor([Environment]::ProcessorCount / 4)))
+
+function Get-EstimateKey([hashtable]$choice) {
+    # The size depends on these two choices only; when one of them changes it is worked out again.
+    return "$(N $choice.Spf)|$($choice.Anim)"
+}
+
+function Start-Estimate([hashtable]$choice) {
+    $spf = [double]$choice.Spf
+    $est = @{ Key = (Get-EstimateKey $choice); Spf = $spf; Jobs = @(); Next = 0; Running = @(); Videos = @(); Ready = $false; Total = 0.0; Folder = $null }
+    if (-not $ffmpeg) { $est.Ready = $true; return $est }
+    try {
+        foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+            $info = Get-MediaInfoOnce $file
+            if ($info.Duration -gt 0) { $est.Videos += @{ Path = $file; Info = $info; Bytes = 0.0; Seconds = 0.0 } }
+        }
+        if ($est.Videos.Count -eq 0) { $est.Ready = $true; return $est }
+
+        # one video: $estimatePieces pieces of it. Several videos: as many pieces in all, from videos spread over the list.
+        $sampled = $est.Videos
+        $pieces = $estimatePieces
+        if ($est.Videos.Count -gt 1) {
+            $pieces = [int][Math]::Max(1, [Math]::Floor($estimatePieces / $est.Videos.Count))
+            if ($est.Videos.Count -gt $estimatePieces) {
+                $sampled = @(0..($estimatePieces - 1) | ForEach-Object { $est.Videos[[int][Math]::Floor($_ * $est.Videos.Count / $estimatePieces)] })
+            }
+        }
+        # the pieces are made in the computer's folder for temporary files, and deleted right away
+        $temp = [IO.Path]::GetTempPath()
+        Get-ChildItem -LiteralPath $temp -Directory -Filter 'csfv-size-*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        $est.Folder = Join-Path $temp "csfv-size-$PID"
+        [void](New-Item -ItemType Directory -Force -Path $est.Folder)
+
+        # Every piece is two pictures long and starts on a picture change, and each of its pictures
+        # goes to a file of its own. Only the second one is counted: the first picture of anything
+        # ffmpeg makes comes out about a tenth smaller than the ones after it, and in the real file
+        # nearly every picture has pictures before it.
+        # (When the pictures change faster than every 3 seconds, "a picture" here is a few of them.)
+        $one = $spf * [Math]::Ceiling([Math]::Max($spf, 3) / $spf)
+        $number = 0
+        foreach ($video in $sampled) {
+            $duration = $video.Info.Duration
+            $moving = ($choice.Anim -and -not (Get-AnimProblem $spf $video.Info))
+            $extension = [IO.Path]::GetExtension($video.Path)
+            if ($mpegTypes -contains $extension.ToLower()) { $extension = '.mp4' }
+            $count = [int][Math]::Min($pieces, [Math]::Floor($duration / (2 * $one)))
+            if ($count -lt 1) {
+                # a very short video: all of it, as it is
+                $number++
+                $est.Jobs += @{ Video = $video; Start = 0.0; Length = 0.0; Cut = 0.0; Seconds = $duration; Moving = $moving
+                                Target = (Join-Path $est.Folder "$number$extension"); Counted = (Join-Path $est.Folder "$number$extension"); Process = $null }
+                continue
+            }
+            $lastStart = [Math]::Floor(($duration - 2 * $one) / $spf) * $spf
+            for ($i = 0; $i -lt $count; $i++) {
+                $start = [Math]::Floor(((($i + 0.5) * $duration / $count) - 1.5 * $one) / $spf) * $spf
+                $start = [Math]::Max(0, [Math]::Min($start, $lastStart))
+                $number++
+                $est.Jobs += @{ Video = $video; Start = $start; Length = 2 * $one; Cut = $one; Seconds = $one; Moving = $moving
+                                Target = (Join-Path $est.Folder "$number-%d$extension"); Counted = (Join-Path $est.Folder "$number-1$extension"); Process = $null }
+            }
+        }        # The pieces are taken in a jumping order (middle, end, start...), so that already the
+        # first few of them tell about the whole video and a first size can be shown early.
+        $count = $est.Jobs.Count
+        if ($count -gt 2) {
+            $step = [int][Math]::Max(1, [Math]::Round($count * 0.38))
+            while ($true) {
+                $x = $step; $y = $count
+                while ($y -ne 0) { $x, $y = $y, ($x % $y) }
+                if ($x -eq 1) { break }
+                $step++
+            }
+            $first = [int][Math]::Floor($count / 2)
+            $est.Jobs = @(0..($count - 1) | ForEach-Object { $est.Jobs[($first + $_ * $step) % $count] })
+        }
+    } catch { $est.Jobs = @() }
+    return $est
+}
+
+function Step-Estimate($est) {
+    # Moves the work on: takes in the pieces that are ready and starts the next ones.
+    # Returns $true when there is news: the size is known better, or all of it is ready.
+    if (-not $est -or $est.Ready) { return $false }
+    $news = $false
+    try {
+        $still = @()
+        foreach ($job in $est.Running) {
+            if (-not $job.Process.HasExited) { $still += $job; continue }
+            if ($job.Process.ExitCode -eq 0 -and (Test-Path -LiteralPath $job.Counted)) {
+                $job.Video.Bytes += (Get-Item -LiteralPath $job.Counted).Length
+                $job.Video.Seconds += $job.Seconds
+                $news = $true
+            }
+            Remove-Item -Path ($job.Target -replace '%d', '*') -Force -ErrorAction SilentlyContinue
+        }
+        $est.Running = $still
+        # the first piece is made alone, so that a first size shows as soon as possible
+        $atOnce = $estimateAtOnce
+        if ($est.Total -le 0) { $atOnce = 1 }
+        while ($est.Next -lt $est.Jobs.Count -and $est.Running.Count -lt $atOnce) {
+            $job = $est.Jobs[$est.Next]
+            $est.Next++
+            # Every piece gets its own order of entrances: some kinds take much more room than others,
+            # and the real video has all of them.
+            $graph = $null
+            $readAhead = 0.0
+            if ($job.Moving) {
+                $graph = Build-AnimGraph $est.Spf $job.Video.Info.Width $job.Video.Info.Height ''
+                $readAhead = $est.Spf
+            }
+            $psi = New-Object Diagnostics.ProcessStartInfo
+            $psi.FileName = $ffmpeg
+            $list = @('-hide_banner', '-loglevel', 'quiet', '-nostdin', '-y')
+            $list += Get-EncodeArgs $job.Video.Path $job.Start $job.Length $est.Spf $graph '' $job.Target $readAhead
+            if ($job.Cut -gt 0) {
+                # every picture to a file of its own: these go just before the name of the new file
+                $list = $list[0..($list.Count - 2)] + @('-f', 'segment', '-segment_time', (N $job.Cut), '-reset_timestamps', '1', $job.Target)
+            }
+            $psi.Arguments = Join-Arguments $list
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $job.Process = [Diagnostics.Process]::Start($psi)
+            try { $job.Process.PriorityClass = 'BelowNormal' } catch { }
+            $est.Running += $job
+        }
+    } catch { Stop-Estimate $est; return $true }
+
+    if ($news) {
+        # A video that was not tried yet gets the average of the ones that were.
+        $bytes = 0.0; $seconds = 0.0; $total = 0.0
+        foreach ($video in $est.Videos) { $bytes += $video.Bytes; $seconds += $video.Seconds }
+        if ($seconds -gt 0) {
+            foreach ($video in $est.Videos) {
+                $rate = $bytes / $seconds
+                if ($video.Seconds -gt 0) { $rate = $video.Bytes / $video.Seconds }
+                $total += $rate * $video.Info.Duration
+            }
+        }
+        $est.Total = $total
+    }
+    if ($est.Running.Count -eq 0) {
+        $est.Ready = $true
+        if ($est.Folder) { Remove-Item -LiteralPath $est.Folder -Recurse -Force -ErrorAction SilentlyContinue }
+        return $true
+    }
+    return $news
+}
+
+function Stop-Estimate($est) {
+    if (-not $est) { return }
+    foreach ($job in $est.Running) {
+        try {
+            if ($job.Process -and -not $job.Process.HasExited) {
+                $job.Process.Kill()
+                [void]$job.Process.WaitForExit(5000)
+            }
+        } catch { }
+    }
+    $est.Running = @()
+    $est.Next = $est.Jobs.Count
+    $est.Ready = $true
+    if ($est.Folder) { Remove-Item -LiteralPath $est.Folder -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Get-SizeText($est, [int]$split) {
+    # The words for the menu, or nothing when the size is not known.
+    if (-not $est) { return $null }
+    if ($est.Total -le 0) {
+        if ($est.Ready) { return $null }
+        return 'working it out...'
+    }
+    if ($est.Videos.Count -gt 1) { $text = "about $(Format-Size $est.Total) all together" }
+    elseif ($split -gt 1)        { $text = "about $(Format-Size ($est.Total / $split)) each  ($(Format-Size $est.Total) together)" }
+    else                         { $text = "about $(Format-Size $est.Total)" }
+    if (-not $est.Ready) { $text += '   (still checking...)' }
+    return $text
+}
+
+function Write-OverLine([int]$row, [string]$text) {
+    # Writes over one line of the screen and puts the cursor back where it was. $false when that can't be done.
+    if ($row -lt 0) { return $false }
+    try {
+        $left = [Console]::CursorLeft
+        $top = [Console]::CursorTop
+        $width = [Math]::Max(20, [Console]::BufferWidth - 1)
+        if ($text.Length -gt $width) { $text = $text.Substring(0, $width) }
+        [Console]::SetCursorPosition(0, $row)
+        [Console]::Write($text.PadRight($width))
+        [Console]::SetCursorPosition($left, $top)
+        return $true
+    } catch { return $false }
+}
+
 function Convert-Video([string]$path, [hashtable]$choice) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         Set-Color Red
@@ -555,7 +883,7 @@ function Convert-Video([string]$path, [hashtable]$choice) {
     # The slides video keeps the original format, except MPEG/DVD/TV files (they can't hold one picture
     # every few seconds), which are saved as MP4.
     $outExt = $item.Extension
-    $isMpeg = @('.mpg', '.mpeg', '.vob', '.ts', '.m2ts', '.mts') -contains $item.Extension.ToLower()
+    $isMpeg = $mpegTypes -contains $item.Extension.ToLower()
     if ($isMpeg) { $outExt = '.mp4' }
 
     # DVD (MPEG-2) videos say 4:3 or 16:9 in their headers, and it can change: a DVD often starts with a few
@@ -578,24 +906,21 @@ function Convert-Video([string]$path, [hashtable]$choice) {
         } catch { }
     }
 
-    $info = Get-MediaInfo $path
+    $info = Get-MediaInfoOnce $path
     if ($split -gt 1 -and $info.Duration -le 0) {
         Set-Color Yellow
         Write-Host 'The length of this video could not be read, so it will not be split.'
         Set-Color Cyan
         $split = 1
     }
-    if ($anim -and ($info.Width -le 0 -or $info.Height -le 0)) {
-        Set-Color Yellow
-        Write-Host 'The picture size of this video could not be read, so the pictures will come in without moving.'
-        Set-Color Cyan
-        $anim = $false
-    }
-    if ($anim -and ($spf * $outFps) -lt ((Get-AnimFrames $spf) + 3)) {
-        Set-Color Yellow
-        Write-Host 'The pictures change too quickly to come in moving, so they will come in without moving.'
-        Set-Color Cyan
-        $anim = $false
+    if ($anim) {
+        $problem = Get-AnimProblem $spf $info
+        if ($problem) {
+            Set-Color Yellow
+            Write-Host $problem
+            Set-Color Cyan
+            $anim = $false
+        }
     }
 
     $base = $item.BaseName + '_slide'
@@ -629,11 +954,8 @@ function Convert-Video([string]$path, [hashtable]$choice) {
     $graph = $null
     if ($anim) { $graph = Build-AnimGraph $spf $info.Width $info.Height $setDar }
 
-    # Keep one frame every $spf seconds (the fps filter works it out from the video's own timing),
-    # then repeat it at a normal 25 frames a second. With only one frame every few seconds, Windows Media Player
-    # skips the first slides and shows nothing for about 6 seconds. The repeats cost almost nothing in size.
-    # Each slide starts with a keyframe and there are no B-frames, so the first slide shows at 0 and you can jump to any slide.
-    $framesPerSlide = [int][Math]::Max(1, [Math]::Round($outFps * $spf))
+    # How far the work is, for the line that shows how much is left (see Invoke-Encode).
+    $progress = @{ Total = [double]$info.Duration; Before = 0.0; Part = 0.0; Worked = 0.0 }
     $index = 0
     foreach ($part in $parts) {
         $index++
@@ -643,31 +965,21 @@ function Convert-Video([string]$path, [hashtable]$choice) {
         # a few harmless sound errors about that piece. They would only worry people, so they are not shown.
         $logLevel = 'error'
         if ($isMpeg -and $part.Start -gt 0) { $logLevel = 'fatal' }
-        $ffArgs = @('-hide_banner', '-loglevel', $logLevel, '-stats')
+        $ffArgs = @('-hide_banner', '-loglevel', $logLevel, '-nostats', '-progress', 'pipe:1')
         if ($auto['yes']) { $ffArgs += '-y' }
-        if ($part.Start -gt 0)  { $ffArgs += @('-ss', (N $part.Start)) }
-        if ($part.Length -gt 0) { $ffArgs += @('-t', (N $part.Length)) }
-        $ffArgs += @('-i', $item.FullName)
-        if ($anim) {
-            $ffArgs += @('-filter_complex', $graph, '-r', "$outFps")
-            if ($part.Length -gt 0) { $ffArgs += @('-t', (N $part.Length)) }
-        } else {
-            $ffArgs += @('-vf', "fps=1/$(N $spf),fps=$outFps$setDar")
-        }
-        # Nearly every frame is a copy of the one before, so the quick preset costs no quality here.
-        # crf 21 with it gives about the same picture quality and file size as ffmpeg's defaults, in less time.
-        $ffArgs += @('-preset', 'veryfast', '-crf', '21')
-        $ffArgs += @('-bf', '0', '-g', "$framesPerSlide", '-force_key_frames', "expr:gte(t,n_forced*$(N $spf))", $part.File)
+        $ffArgs += Get-EncodeArgs $item.FullName $part.Start $part.Length $spf $graph $setDar $part.File
 
-        & $ffmpeg @ffArgs | Out-Host
-        if ($LASTEXITCODE -ne 0) {
+        $progress.Part = $part.Length
+        if ($part.Length -le 0) { $progress.Part = [Math]::Max(0, $progress.Total - $part.Start) }
+        $exitCode = Invoke-Encode $ffArgs $progress
+        $progress.Before += $progress.Part
+        if ($exitCode -ne 0) {
             Set-Color Red
             Write-Host "[ERROR] Failed to create slides for `"$($item.Name)`"."
             Write-Host ''
             return $false
         }
     }
-
     Set-Color Green
     if ($parts.Count -gt 1) {
         Write-Host "[SUCCESS] `"$($item.Name)`" - saved as $($parts.Count) files, `"$(Split-Path -Leaf $parts[0].File)`" to `"$(Split-Path -Leaf $parts[$parts.Count - 1].File)`""
@@ -683,6 +995,8 @@ function Convert-Video([string]$path, [hashtable]$choice) {
 # ---------------------------------------------------------------------------
 
 try { $Host.UI.RawUI.WindowTitle = "Create Slides from Video $version" } catch { }
+
+$sizeEstimate = $null
 
 try {
     $ffmpeg = Resolve-FFmpeg
@@ -709,8 +1023,8 @@ try {
     if ($files.Count -eq 1 -and (Test-Path -LiteralPath $files[0] -PathType Leaf)) {
         $one = Get-Item -LiteralPath $files[0]
         $oneExt = $one.Extension
-        if (@('.mpg', '.mpeg', '.vob', '.ts', '.m2ts', '.mts') -contains $oneExt.ToLower()) { $oneExt = '.mp4' }
-        $oneInfo = Get-MediaInfo $one.FullName
+        if ($mpegTypes -contains $oneExt.ToLower()) { $oneExt = '.mp4' }
+        $oneInfo = Get-MediaInfoOnce $files[0]
     }
 
     if ($auto.Count -gt 0) {
@@ -718,9 +1032,18 @@ try {
         if ($auto['anim'])  { $choice.Anim = ($auto['anim'] -eq '1') }
         if ($auto['spf'])   { $choice.Spf = [double]::Parse($auto['spf'], $inv) }
         if ($auto['name'] -and $one) { $choice.Name = ConvertTo-SafeName $auto['name'] $oneExt }
+        if ($auto['estimate']) {
+            $sizeEstimate = Start-Estimate $choice
+            while (-not $sizeEstimate.Ready) { if (-not (Step-Estimate $sizeEstimate)) { Start-Sleep -Milliseconds 50 } }
+        }
     } else {
         $message = ''
         while ($true) {
+            # The size is worked out in the background while this menu is shown (see Start-Estimate).
+            if (-not $sizeEstimate -or $sizeEstimate.Key -ne (Get-EstimateKey $choice)) {
+                Stop-Estimate $sizeEstimate
+                $sizeEstimate = Start-Estimate $choice
+            }
             Clear-Host
             Set-Color Cyan
             Write-Host '========================================================='
@@ -747,6 +1070,14 @@ try {
             elseif ($choice.Name) { Write-Host "    [3]  Name of the new file ..........  $($choice.Name)$oneExt" }
             else                  { Write-Host "    [3]  Name of the new file ..........  $($one.BaseName)_slide$oneExt" }
             Write-Host "    [4]  Seconds for every picture .....  $(N $choice.Spf)"
+            $sizeLabel = '         Size when it is done ..........  '
+            $sizeText = Get-SizeText $sizeEstimate $choice.Split
+            $sizeRow = -1
+            if ($sizeText) {
+                Write-Host ''
+                try { $sizeRow = [Console]::CursorTop } catch { }
+                Write-Host ($sizeLabel + $sizeText)
+            }
             Write-Host ''
             Write-Host '    Press ENTER to start,  or 1 / 2 / 3 / 4 to change something.   (Esc = close)'
             if ($message) {
@@ -755,9 +1086,22 @@ try {
                 Write-Host "    $message"
                 Set-Color Cyan
             }
+            $shownMessage = $message
             $message = ''
 
-            $key = [Console]::ReadKey($true)
+            # Wait for a key. When the size is known better meanwhile, it is written over the old one
+            # (or, when that can't be done, the whole menu is drawn again).
+            $key = $null
+            $drawAgain = $false
+            while (-not $key -and -not $drawAgain) {
+                if ([Console]::KeyAvailable) { $key = [Console]::ReadKey($true) }
+                elseif (Step-Estimate $sizeEstimate) {
+                    $sizeText = Get-SizeText $sizeEstimate $choice.Split
+                    if (-not $sizeText -or -not (Write-OverLine $sizeRow ($sizeLabel + $sizeText))) { $drawAgain = $true }
+                }
+                else { Start-Sleep -Milliseconds 60 }
+            }
+            if (-not $key) { $message = $shownMessage; continue }
             if ($key.Key -eq 'Enter') { break }
             if ($key.Key -eq 'Escape') { Stop-Script 0 }
 
@@ -791,6 +1135,10 @@ try {
         }
     }
 
+    # The size is not worked on any more from here (and ffmpeg.exe must be free for the update).
+    Stop-Estimate $sizeEstimate
+    $sizeText = Get-SizeText $sizeEstimate $choice.Split
+
     try { if ($auto.Count -eq 0) { Clear-Host } } catch { }
     Update-FFmpeg $updateTask
     $ffmpeg = Resolve-FFmpeg
@@ -809,6 +1157,7 @@ try {
     Write-Host "    Each frame shows for $(N $choice.Spf) seconds"
     if ($choice.Split -gt 1) { Write-Host "    Each video is split into $($choice.Split) files" }
     if ($choice.Anim)        { Write-Host '    The pictures come in moving' }
+    if ($sizeText)           { Write-Host "    Size when it is done: $sizeText" }
     Write-Host '========================================================='
     Write-Host ''
 

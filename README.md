@@ -18,6 +18,11 @@ Drag one or more video files onto `CreateSlidesfromVideo v2.4.cmd`. A black wind
 Without changes it writes `<name>_slide.<ext>` next to the original video, one picture every
 3 seconds. The starting values are at the top of the `.cmd`.
 
+Under the choices the window shows about how big the new file will be. It works that out while
+the menu is open, from a few short pieces of the video, so the number appears after a few seconds
+and gets better for a while; there is no need to wait for it. While the slides are made, the window
+shows how much is done and about how long is left.
+
 Keep `ffmpeg.exe` in the same folder as the `.cmd`. When a newer ffmpeg is published, the tool
 downloads it by itself; if the download is blocked or fails, it continues with the one it has.
 
