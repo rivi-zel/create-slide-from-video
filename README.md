@@ -1,24 +1,34 @@
-# CreateSlideFromVideo v1.1
+# Create Slides from Video v2.4
 
-Turns a video into a slide show: it keeps one frame every 3 seconds and writes a new video
+Turns a video into a slide show: it keeps one picture every few seconds and writes a new video
 from them, using ffmpeg. Also here: **Kosher Slides Player**, a page you open in a browser.
-Full instructions: `CreateSlideFromVideo v1.1 Instructions.pdf`.
 
 ## Use it (Windows)
 
-Drag a video file onto `CreateSlideFromVideo v1.1.cmd`. It writes `<name>_slide.<ext>`
-next to the original video.
+Drag one or more video files onto `CreateSlidesfromVideo v2.4.cmd`. A black window opens:
 
-- To change the interval, edit `secondsperframe` (in seconds) at the top of the `.cmd`.
-- Keep `ffmpeg.exe`, `ffprobe.exe` and `ffplay.exe` in the same folder as the `.cmd`.
+| Key | What it does |
+| --- | --- |
+| Enter | Start |
+| 1 | Split the result into several files (each with its own sound) |
+| 2 | Pictures come in moving, a different way for every picture |
+| 3 | Name of the new file (opens a small window where Hebrew letters type right to left) |
+| 4 | Seconds for every picture (3, 2, 1.5 ...) |
 
-`Kosher Slides Player v2.3.html`: open it in Chrome or Edge.
+Without changes it writes `<name>_slide.<ext>` next to the original video, one picture every
+3 seconds. The starting values are at the top of the `.cmd`.
+
+Keep `ffmpeg.exe` in the same folder as the `.cmd`. When a newer ffmpeg is published, the tool
+downloads it by itself; if the download is blocked or fails, it continues with the one it has.
+
+`ffmpeg.exe` is not in this repository, because it is over GitHub's 100 MB limit for one file.
+The first time the script runs without it, it downloads ffmpeg (about 115 MB) by itself.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `CreateSlideFromVideo v1.1.cmd` | The drag-and-drop script |
-| `ffmpeg.exe`, `ffprobe.exe`, `ffplay.exe` | FFmpeg for Windows (third-party, about 81 MB each) |
-| `Kosher Slides Player v2.3.html` | The slide player page |
-| `CreateSlideFromVideo v1.1 Instructions.pdf` | Instructions |
+| `CreateSlidesfromVideo v2.4.cmd` | The drag-and-drop script |
+| `ffmpeg.exe` | FFmpeg for Windows (third-party, about 110 MB; downloaded by the script, not in git) |
+| `About ffmpeg.txt`, `ffmpeg LICENSE.txt` | Where ffmpeg comes from, and its license |
+| `Kosher Slides Player v2.3.html` | The slide player page: open it in Chrome or Edge |
