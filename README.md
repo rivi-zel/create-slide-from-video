@@ -29,6 +29,7 @@ The first time the script runs without it, it downloads ffmpeg (about 115 MB) by
 | File | What it is |
 | --- | --- |
 | `CreateSlidesfromVideo v2.4.cmd` | The drag-and-drop script |
+| `CreateSlidesfromVideo v2.4 Instructions.pdf` | Instructions in Yiddish, with the changelog |
 | `ffmpeg.exe` | FFmpeg for Windows (third-party, about 110 MB; downloaded by the script, not in git) |
 | `About ffmpeg.txt`, `ffmpeg LICENSE.txt` | Where ffmpeg comes from, and its license |
 | `Kosher Slides Player v2.3.html` | The slide player page: open it in Chrome or Edge |
