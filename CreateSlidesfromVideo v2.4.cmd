@@ -401,6 +401,7 @@ function Build-AnimGraph([double]$spf, [int]$width, [int]$height, [string]$setDa
     $dF = Get-AnimFrames $spf
     $D  = N ($dF / $outFps)
     $ar = $width / $height
+    if ($auto['seed']) { [void](Get-Random -SetSeed ([int]$auto['seed'])) }
 
     # Registers:  ld(0) how far the entrance is, 0..1     ld(1) which entrance
     #             ld(2) smooth   ld(3) bounce   ld(4) overshoot   ld(5) elastic   ld(6) wiggle
@@ -510,16 +511,25 @@ function Build-AnimGraph([double]$spf, [int]$width, [int]$height, [string]$setDa
     }
     $mask = (Pre 'T') + "st(2,X/W);st(3,Y/H);255*clip(if(gte(ld(1),$nm),1,$chain),0,1)"
 
-    # the spreading shapes are drawn small and enlarged, which is fast and gives them a soft edge
+    # the spreading shapes are drawn small and enlarged, which is fast and gives them a soft edge.
+    # (No colour range is named for them: naming one made ffmpeg convert the whole video to it.)
     $mw = 160
     $mh = [int][Math]::Max(2, 2 * [Math]::Round($mw * $height / $width / 2))
 
-    return "[0:v]format=yuv420p,fps=1/$S,fps=$outFps,split=4[b1][b2][c0][m0];" +
-           "[c0]trim=start_frame=$dF,setpts=PTS-STARTPTS,scale=w='$scaleW':h='$scaleH':eval=frame[c];" +
-           "[b1][c]overlay=x='$posX':y='$posY':eval=frame:enable='$inWindow'[o];" +
-           "[m0]scale=${mw}:${mh}:flags=neighbor,format=gray,geq=lum='$mask':enable='$inWindow',mergeplanes=0x000000:yuv444p," +
-           "scale=${width}:${height}:flags=bilinear:in_range=pc:out_range=pc,format=yuv420p[m];" +
-           "[b2][o][m]maskedmerge=enable='$inWindow'$setDar"
+    # Only the frames of an entrance go through the animation. The frames in between, where
+    # the picture just stands, are passed on as they are, and the two are put back in order
+    # at the end. (settb here and -r on the command line keep the file at exactly $outFps pictures a second.)
+    # That is most of the frames, so it saves most of the work.
+    $pick = "select='$inWindow'"
+    return "[0:v]format=yuv420p,fps=1/$S,fps=$outFps,split=5[s0][b1][b2][c0][m0];" +
+           "[s0]select='not($inWindow)'[still];" +
+           "[b1]$pick[b1w];[b2]$pick[b2w];" +
+           "[c0]trim=start_frame=$dF,setpts=PTS-STARTPTS,$pick,scale=w='$scaleW':h='$scaleH':eval=frame[c];" +
+           "[b1w][c]overlay=x='$posX':y='$posY':eval=frame[o];" +
+           "[m0]$pick,scale=${mw}:${mh}:flags=neighbor,format=gray,geq=lum='$mask',mergeplanes=0x000000:yuv444p," +
+           "scale=${width}:${height}:flags=bilinear,format=yuv420p[m];" +
+           "[b2w][o][m]maskedmerge[moving];" +
+           "[still][moving]interleave,settb=1/$outFps$setDar"
 }
 
 # ---------------------------------------------------------------------------
@@ -639,11 +649,14 @@ function Convert-Video([string]$path, [hashtable]$choice) {
         if ($part.Length -gt 0) { $ffArgs += @('-t', (N $part.Length)) }
         $ffArgs += @('-i', $item.FullName)
         if ($anim) {
-            $ffArgs += @('-filter_complex', $graph)
+            $ffArgs += @('-filter_complex', $graph, '-r', "$outFps")
             if ($part.Length -gt 0) { $ffArgs += @('-t', (N $part.Length)) }
         } else {
             $ffArgs += @('-vf', "fps=1/$(N $spf),fps=$outFps$setDar")
         }
+        # Nearly every frame is a copy of the one before, so the quick preset costs no quality here.
+        # crf 21 with it gives about the same picture quality and file size as ffmpeg's defaults, in less time.
+        $ffArgs += @('-preset', 'veryfast', '-crf', '21')
         $ffArgs += @('-bf', '0', '-g', "$framesPerSlide", '-force_key_frames', "expr:gte(t,n_forced*$(N $spf))", $part.File)
 
         & $ffmpeg @ffArgs | Out-Host
