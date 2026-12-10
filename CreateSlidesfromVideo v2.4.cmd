@@ -613,8 +613,10 @@ function Get-EncodeArgs([string]$source, [double]$start, [double]$length, [doubl
 }
 
 function Invoke-Encode([string[]]$arguments, [hashtable]$progress) {
-    # Runs ffmpeg for one new file. ffmpeg reports where it is twice a second; from that comes
-    # the line that shows how much is done and about how long is left.
+    # Runs ffmpeg for one new file. ffmpeg reports where it is twice a second. From that come two lines
+    # on the screen, written over each time: how much is done and about how long is left, and under it
+    # ffmpeg's own numbers (frame, fps, size, time, bitrate, speed) the way ffmpeg itself writes them.
+    # (Where the screen can't be written over, as when the output goes to a file, both are on one line.)
     #   $progress: Total = seconds of video in all the files of this video, Before = seconds already done
     #              in earlier files, Part = seconds in this file, Worked = seconds of work on earlier files
     $psi = New-Object Diagnostics.ProcessStartInfo
@@ -624,20 +626,31 @@ function Invoke-Encode([string[]]$arguments, [hashtable]$progress) {
     $psi.RedirectStandardOutput = $true
     $process = [Diagnostics.Process]::Start($psi)
 
+    $width = 200
+    try { $width = [Math]::Max(40, [Console]::BufferWidth - 1) } catch { }
     $clock = $null          # starts with the first report, so a question ffmpeg asks first is not counted
     $position = 0.0
     $shown = $false
+    $twoLines = $true
+    $report = @{}
     while ($null -ne ($line = $process.StandardOutput.ReadLine())) {
-        # the number of pictures made so far (the time ffmpeg reports follows the sound, which runs ahead and jumps)
-        if ($line -match '^frame=\s*(\d+)') { $position = [Math]::Max($position, [double]$Matches[1] / $outFps); continue }
-        if ($line -notlike 'progress=*') { continue }
+        $pair = $line.Split('=', 2)
+        if ($pair.Count -ne 2) { continue }
+        $report[$pair[0].Trim()] = $pair[1].Trim()
+        if ($pair[0] -ne 'progress') { continue }
+
         if (-not $clock) { $clock = [Diagnostics.Stopwatch]::StartNew() }
         $worked = $progress.Worked + $clock.Elapsed.TotalSeconds
+        # the number of pictures made so far (the time ffmpeg reports follows the sound, which runs ahead and jumps)
+        $frames = 0.0
+        if ([double]::TryParse("$($report['frame'])", [Globalization.NumberStyles]::Float, $inv, [ref]$frames)) {
+            $position = [Math]::Max($position, $frames / $outFps)
+        }
         if ($progress.Total -gt 0) {
             $inPart = $position
             if ($progress.Part -gt 0) { $inPart = [Math]::Min($position, $progress.Part) }
             $done = $progress.Before + $inPart
-            if ($line -eq 'progress=end') { $done = $progress.Before + $progress.Part }
+            if ($report['progress'] -eq 'end') { $done = $progress.Before + $progress.Part }
             if ($done -ge ($progress.Total - 0.5)) {
                 $text = "    100%   it took $(Format-Time $worked)"
             } else {
@@ -648,7 +661,29 @@ function Invoke-Encode([string[]]$arguments, [hashtable]$progress) {
         } else {
             $text = "    $(Format-Time $position) of the video done"
         }
-        Write-Host -NoNewline ("`r" + $text.PadRight(64))
+
+        # ffmpeg's own numbers
+        $size = 'N/A'
+        $bytes = 0.0
+        if ([double]::TryParse("$($report['total_size'])", [Globalization.NumberStyles]::Float, $inv, [ref]$bytes)) { $size = "$([int][Math]::Floor($bytes / 1024))KiB" }
+        $time = "$($report['out_time'])"
+        if ($time -match '^(-?\d+:\d\d:\d\d\.\d\d)') { $time = $Matches[1] } elseif (-not $time) { $time = 'N/A' }
+        $numbers = "    frame=$($report['frame']) fps=$($report['fps']) size=$size time=$time bitrate=$($report['bitrate']) speed=$($report['speed'])"
+
+        if ($twoLines) {
+            try {
+                # back up to the first of the two lines, and write both again
+                if ($shown) { [Console]::SetCursorPosition(0, [Math]::Max(0, [Console]::CursorTop - 1)) }
+                else        { [Console]::SetCursorPosition(0, [Console]::CursorTop) }
+                if ($text.Length -gt $width)    { $text = $text.Substring(0, $width) }
+                if ($numbers.Length -gt $width) { $numbers = $numbers.Substring(0, $width) }
+                Write-Host $text.PadRight($width)
+                Write-Host -NoNewline $numbers.PadRight($width)
+            } catch { $twoLines = $false }
+        }
+        if (-not $twoLines) {
+            Write-Host -NoNewline ("`r" + $text.PadRight(46) + $numbers.Trim() + '   ')
+        }
         $shown = $true
     }
     $process.WaitForExit()
