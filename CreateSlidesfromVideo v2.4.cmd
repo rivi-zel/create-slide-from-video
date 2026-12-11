@@ -128,6 +128,54 @@ $mpegTypes = @('.mpg', '.mpeg', '.vob', '.ts', '.m2ts', '.mts')
 #  FFmpeg: finding it, asking it about a video, and the automatic update
 # ---------------------------------------------------------------------------
 
+function Show-Name([string]$text) {
+    # The black window writes every letter from left to right, so a Hebrew name comes out backwards.
+    # This turns the Hebrew parts around, for the screen only, so the eye reads them the right way.
+    # Numbers and English letters stay as they are, and a number next to Hebrew words stays on their side
+    # ("part 1" in Hebrew letters still reads "part 1"). The real file names are never changed.
+    $rtl = '[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]'
+    if ($text -notmatch $rtl) { return $text }
+    if ($text -match '[\\/]') {      # a whole path: every folder name on its own
+        return (([regex]::Split($text, '([\\/])') | ForEach-Object { if ($_.Length -gt 1) { Show-Name $_ } else { $_ } }) -join '')
+    }
+    $found = [regex]::Matches($text, "(?<R>$rtl\p{M}*)|(?<N>\d+(?:[.,:/]\d+)*)|(?<L>[\p{L}\p{M}]+)|(?<W>[\s\S])")
+    $mirror = @{ '(' = ')'; ')' = '('; '[' = ']'; ']' = '['; '{' = '}'; '}' = '{'; '<' = '>'; '>' = '<' }
+    $out = New-Object Text.StringBuilder
+    $run = New-Object Collections.ArrayList
+    $flush = {
+        # leave the spaces and signs at both ends where they are, and turn around what is between them
+        $first = 0
+        $last = $run.Count - 1
+        while ($first -le $last -and $run[$first].Kind -eq 'W') { $first++ }
+        while ($last -ge $first -and $run[$last].Kind -eq 'W') { $last-- }
+        $hebrew = $false
+        for ($i = $first; $i -le $last; $i++) { if ($run[$i].Kind -eq 'R') { $hebrew = $true } }
+        for ($i = 0; $i -lt $first; $i++) { [void]$out.Append($run[$i].Text) }
+        if ($hebrew) {
+            for ($i = $last; $i -ge $first; $i--) {
+                $piece = $run[$i].Text
+                if ($run[$i].Kind -eq 'W' -and $mirror.ContainsKey($piece)) { $piece = $mirror[$piece] }
+                [void]$out.Append($piece)
+            }
+        } else {
+            for ($i = $first; $i -le $last; $i++) { [void]$out.Append($run[$i].Text) }
+        }
+        for ($i = [Math]::Max($last + 1, $first); $i -lt $run.Count; $i++) { [void]$out.Append($run[$i].Text) }
+        $run.Clear()
+    }
+    $before = ''
+    foreach ($m in $found) {
+        $kind = 'W'
+        if ($m.Groups['R'].Success) { $kind = 'R' } elseif ($m.Groups['N'].Success) { $kind = 'N' } elseif ($m.Groups['L'].Success) { $kind = 'L' }
+        if ($kind -eq 'N' -and $before -eq 'L') { $kind = 'L' }      # a number stuck to an English word belongs to it
+        if ($kind -eq 'L') { & $flush; [void]$out.Append($m.Value) }
+        else { [void]$run.Add(@{ Kind = $kind; Text = $m.Value }) }
+        $before = $kind
+    }
+    & $flush
+    return $out.ToString()
+}
+
 function Resolve-FFmpeg {
     # Use the ffmpeg.exe next to this file, so the videos can be in any folder.
     # If it's missing, fall back to an ffmpeg that's installed on the computer.
@@ -447,28 +495,51 @@ function Build-AnimGraph([double]$spf, [int]$width, [int]$height, [string]$setDa
     #             ld(2) smooth   ld(3) bounce   ld(4) overshoot   ld(5) elastic   ld(6) wiggle
     $smooth = 'ld(2)'; $bounce = 'ld(3)'; $over = 'ld(4)'; $elastic = 'ld(5)'; $wig = 'ld(6)'
 
-    # Moving entrances:  ox / oy = where the picture is, in screen widths / heights.
-    # Growing entrances: z = its size (1 = full), ax / ay = the point it grows from.
+    # Moving entrances: ox / oy are screen widths / heights, z is picture size.
     $moves = @()
-    foreach ($e in @($smooth, $bounce, $over)) {
-        $moves += @{ ox = "-(1-$e)" }                         # from the left
-        $moves += @{ ox = "(1-$e)" }                          # from the right
-        $moves += @{ oy = "-(1-$e)" }                         # from the top
-        $moves += @{ oy = "(1-$e)" }                          # from the bottom
+    foreach ($axis in @('left', 'right', 'top', 'bottom')) {
+        switch ($axis) {
+            'left'   { $moves += @{ ox = "-(1-$smooth)" } }
+            'right'  { $moves += @{ ox = "(1-$smooth)" } }
+            'top'    { $moves += @{ oy = "-(1-$smooth)" } }
+            'bottom' { $moves += @{ oy = "(1-$smooth)" } }
+        }
     }
-    $moves += @{ ox = "-(1-$smooth)"; oy = "-(1-$smooth)" }   # from the four corners
+
+    # Quiet corner slides and short gliding diagonal moves.
+    $moves += @{ ox = "-(1-$smooth)"; oy = "-(1-$smooth)" }
     $moves += @{ ox = "(1-$smooth)";  oy = "-(1-$smooth)" }
     $moves += @{ ox = "-(1-$smooth)"; oy = "(1-$smooth)" }
     $moves += @{ ox = "(1-$smooth)";  oy = "(1-$smooth)" }
-    $moves += @{ oy = "-(1-$smooth)"; ox = "0.06*$wig" }      # wiggling in
-    $moves += @{ oy = "(1-$smooth)";  ox = "0.06*$wig" }
-    $moves += @{ ox = "-(1-$smooth)"; oy = "0.08*$wig" }
-    $moves += @{ ox = "(1-$smooth)";  oy = "0.08*$wig" }
-    $moves += @{ z = $smooth;  ax = '0.5'; ay = '0.5' }       # growing from the middle
-    $moves += @{ z = $over;    ax = '0.5'; ay = '0.5' }
+    $moves += @{ ox = "-0.25*(1-$smooth)" }
+    $moves += @{ ox = "0.25*(1-$smooth)" }
+    $moves += @{ oy = "-0.25*(1-$smooth)" }
+    $moves += @{ oy = "0.25*(1-$smooth)" }
+
+    # Soft growth, always from the same size and without overshoot or rebound.
+    $moves += @{ z = $smooth; ax = '0.5'; ay = '0.5' }
+    $moves += @{ z = $smooth; ax = '0'; ay = '0' }
+    $moves += @{ z = $smooth; ax = '1'; ay = '0' }
+    $moves += @{ z = $smooth; ax = '0'; ay = '1' }
+    $moves += @{ z = $smooth; ax = '1'; ay = '1' }
+
+    # A few restrained bouncy entrances, used less often than calm slides and zooms.
+    foreach ($e in @($bounce, $over)) {
+        $moves += @{ ox = "-(1-$e)" }
+        $moves += @{ ox = "(1-$e)" }
+        $moves += @{ oy = "-(1-$e)" }
+        $moves += @{ oy = "(1-$e)" }
+    }
     $moves += @{ z = $elastic; ax = '0.5'; ay = '0.5' }
-    $moves += @{ z = $smooth;  ax = '0';   ay = '0' }         # growing from a corner
-    $moves += @{ z = $smooth;  ax = '1';   ay = '1' }
+
+    # Growing out of the middle of each side, growing with a small overshoot, and sliding in on a curve.
+    $moves += @{ z = $smooth; ax = '0.5'; ay = '0' }
+    $moves += @{ z = $smooth; ax = '0.5'; ay = '1' }
+    $moves += @{ z = $smooth; ax = '0'; ay = '0.5' }
+    $moves += @{ z = $smooth; ax = '1'; ay = '0.5' }
+    $moves += @{ z = $over; ax = '0.5'; ay = '0.5' }
+    $moves += @{ ox = "-(1-$smooth)"; oy = "-0.3*sin($smooth*PI)" }
+    $moves += @{ ox = "(1-$smooth)";  oy = "0.3*sin($smooth*PI)" }
 
     # Revealing entrances: a shape that spreads over the screen. Each one is a "field"
     # from 0 (uncovered first) to 1 (uncovered last).  x = ld(2), y = ld(3), both 0..1.
@@ -498,8 +569,46 @@ function Build-AnimGraph([double]$spf, [int]$width, [int]$height, [string]$setDa
         @{ f = "mod(abs(sin(floor(X/2)*12.9898+floor(Y/2)*78.233)*43758.5453),1)"; g = 3 },   # dissolving
         @{ f = '0'; g = 0 },                                                     # a soft fade
         @{ f = "hypot(mod($x*$a*3,1)-0.5,mod($y*3,1)-0.5)/0.7072"; g = 3 },      # many bubbles
-        @{ f = "clip(0.8*$x+0.1+0.1*sin($y*18),0,1)" }                           # a wavy wipe
+        @{ f = "clip(0.8*$x+0.1+0.1*sin($y*18),0,1)" },                           # a wavy wipe
+        @{ f = "clip(($x+0.5-$y)/1.5,0,1)" },                                      # opposing slant
+        @{ f = "clip(($y+0.5-$x)/1.5,0,1)" },                                      # reverse slant
+        @{ f = "hypot(($x-0.25)*$a,($y-0.25))/0.3535" },                           # soft iris, upper left
+        @{ f = "hypot(($x-0.75)*$a,($y-0.25))/0.3535" },                           # soft iris, upper right
+        @{ f = "mod($y*5,1)"; g = 4 },                                               # close-set horizontal blinds
+        @{ f = "mod($x*5,1)"; g = 4 },                                               # close-set vertical blinds
+        @{ f = "abs(sin($x*PI*3)+sin($y*PI*3))/2" },                                # woven reveal
+        @{ f = "mod(floor($x*6)+floor($y*6),2)" },                                    # broad checker curtain
+        @{ f = "0.75*mod(atan2($x-0.5,0.5-$y)/(2*PI)+1,1)+0.25*ld(0)"; g = 6 }, # clockwise with fade, from the top
+        @{ f = "0.75*mod(atan2(0.5-$y,$x-0.5)/(2*PI)+1,1)+0.25*ld(0)"; g = 6 }, # clockwise with fade, from the right
+        @{ f = "0.75*mod(atan2(0.5-$x,$y-0.5)/(2*PI)+1,1)+0.25*ld(0)"; g = 6 }, # clockwise with fade, from the bottom
+        @{ f = "0.75*mod(atan2($y-0.5,0.5-$x)/(2*PI)+1,1)+0.25*ld(0)"; g = 6 }, # clockwise with fade, from the left
+        @{ f = "hypot($x*$a,$y)/$rk" },                                            # bubbles from the other corners
+        @{ f = "hypot((1-$x)*$a,$y)/$rk" },
+        @{ f = "hypot((1-$x)*$a,1-$y)/$rk" },
+        @{ f = "1-abs($x-0.5)*2" },                                                # doors closing
+        @{ f = "1-abs($y-0.5)*2" },
+        @{ f = "max(abs($x-0.5),abs($y-0.5))*2" },                                 # a growing box
+        @{ f = "1-max(abs($x-0.5),abs($y-0.5))*2" },                               # a closing box
+        @{ f = "min(abs($x-0.5),abs($y-0.5))*2" },                                 # a cross that widens
+        @{ f = "1-clip(abs($x-0.5)+abs($y-0.5),0,1)" },                            # a closing diamond
+        @{ f = "clip(hypot(($x-0.5)*$a,$y-0.5)/$rc*(1+0.35*cos(5*atan2($x-0.5,0.5-$y)))/1.35,0,1)" },   # a star
+        @{ f = "mod(hypot(($x-0.5)*$a,$y-0.5)/$rc*3+atan2($y-0.5,$x-0.5)/(2*PI)+1,1)"; g = 4 },         # a spiral
+        @{ f = "mod(atan2($y-0.5,$x-0.5)/(2*PI)*8+8,1)"; g = 4 },                  # sun rays
+        @{ f = "mod(hypot(($x-0.5)*$a,$y-0.5)/$rc*4,1)"; g = 3 },                  # rings
+        @{ f = "atan2(1-$y,$x-0.5)/PI" },                                          # a fan opening from the bottom
+        @{ f = "1-atan2(1-$y,$x-0.5)/PI" },
+        @{ f = "clip(0.82*$x+0.18*abs(mod($y*6,2)-1),0,1)" },                      # a zigzag wipe
+        @{ f = "if(mod(floor($y*6),2),$x,1-$x)" },                                 # strips from both sides
+        @{ f = "if(mod(floor($x*8),2),$y,1-$y)" },
+        @{ f = "clip(0.75*floor($x*8)/7+0.25*$y,0,1)" },                           # columns dropping one after another
+        @{ f = "mod(($x*$a+$y)*4,1)"; g = 3 },                                     # slanted blinds
+        @{ f = "mod(abs(sin(floor($x*8)*12.9898+floor($y*5)*78.233)*43758.5453),1)"; g = 4 }            # blocks in no order
     )
+    if ($auto['lastfx']) {      # only for checking: use only the newest entrances ("fields,moves")
+        $want = $auto['lastfx'].Split('/')
+        $fields = @($fields | Select-Object -Last ([int]$want[0]))
+        $moves  = @($moves  | Select-Object -Last ([int]$want[1]))
+    }
 
     # A different order every time. The entrances are shuffled, and the show walks through
     # all of them with a step that changes every round, so every entrance comes once before
@@ -507,7 +616,7 @@ function Build-AnimGraph([double]$spf, [int]$width, [int]$height, [string]$setDa
     $fields = @($fields | Sort-Object { Get-Random })
     $moves  = @($moves  | Sort-Object { Get-Random })
     $nm = $fields.Count
-    $nt = $nm + $moves.Count                 # 47, a prime number: every step visits them all
+    $nt = $nm + $moves.Count                 # the step walks through every entrance once each round
     $b  = Get-Random -Minimum 0 -Maximum $nt
     $g0 = Get-Random -Minimum 0 -Maximum ($nt - 1)
     $g  = Get-Random -Minimum 1 -Maximum ($nt - 1)
@@ -516,11 +625,12 @@ function Build-AnimGraph([double]$spf, [int]$width, [int]$height, [string]$setDa
     function Pre([string]$t) {
         "st(9,floor(($t+$D)/$S));st(0,mod($t+$D,$S)/$D);st(1,mod((1+mod(floor(ld(9)/$nt)*$g+$g0,$($nt - 1)))*ld(9)+$b,$nt));"
     }
-    $ease = 'st(2,1-pow(1-ld(0),3));' +
+    # Smooth motion is the default. Bounce, overshoot, and elastic curves are used only by their few effects.
+    $ease = 'st(2,if(lt(ld(0),0.5),4*ld(0)*ld(0)*ld(0),1-pow(-2*ld(0)+2,3)/2));' +
             'st(3,if(lt(ld(0),0.363636),7.5625*ld(0)*ld(0),if(lt(ld(0),0.727273),7.5625*pow(ld(0)-0.545455,2)+0.75,if(lt(ld(0),0.909091),7.5625*pow(ld(0)-0.818182,2)+0.9375,7.5625*pow(ld(0)-0.954545,2)+0.984375))));' +
-            'st(4,1+2.70158*pow(ld(0)-1,3)+1.70158*pow(ld(0)-1,2));' +
-            'st(5,pow(2,-10*ld(0))*sin((ld(0)*10-0.75)*2.0944)+1);' +
-            'st(6,sin(ld(0)*PI*6)*(1-ld(0)));'
+            'st(4,1+1.2*pow(ld(0)-1,3)+0.8*pow(ld(0)-1,2));' +
+            'st(5,pow(2,-8*ld(0))*sin((ld(0)*8-0.75)*2.0944)+1);' +
+            'st(6,sin(ld(0)*PI*4)*(1-ld(0))*0.5);'
 
     $sumOx = '0'; $sumOy = '0'; $sumAx = '0'; $sumAy = '0'; $sumZ = '0'
     for ($i = 0; $i -lt $moves.Count; $i++) {
@@ -902,13 +1012,13 @@ function Write-OverLine([int]$row, [string]$text) {
 function Convert-Video([string]$path, [hashtable]$choice) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         Set-Color Red
-        Write-Host "[ERROR] File `"$path`" not found."
+        Write-Host "[ERROR] File `"$(Show-Name $path)`" not found."
         Write-Host ''
         return $false
     }
     $item = Get-Item -LiteralPath $path
     Set-Color Cyan
-    Write-Host "[PROCESSING] `"$($item.Name)`""
+    Write-Host "[PROCESSING] `"$(Show-Name $item.Name)`""
     Write-Host ''
 
     $spf   = $choice.Spf
@@ -994,7 +1104,7 @@ function Convert-Video([string]$path, [hashtable]$choice) {
     $index = 0
     foreach ($part in $parts) {
         $index++
-        if ($parts.Count -gt 1) { Write-Host "    File $index of $($parts.Count): `"$(Split-Path -Leaf $part.File)`"" }
+        if ($parts.Count -gt 1) { Write-Host "    File $index of $($parts.Count): `"$(Show-Name (Split-Path -Leaf $part.File))`"" }
 
         # Jumping into the middle of an MPEG/DVD file lands inside a piece of sound, and ffmpeg reports
         # a few harmless sound errors about that piece. They would only worry people, so they are not shown.
@@ -1010,16 +1120,16 @@ function Convert-Video([string]$path, [hashtable]$choice) {
         $progress.Before += $progress.Part
         if ($exitCode -ne 0) {
             Set-Color Red
-            Write-Host "[ERROR] Failed to create slides for `"$($item.Name)`"."
+            Write-Host "[ERROR] Failed to create slides for `"$(Show-Name $item.Name)`"."
             Write-Host ''
             return $false
         }
     }
     Set-Color Green
     if ($parts.Count -gt 1) {
-        Write-Host "[SUCCESS] `"$($item.Name)`" - saved as $($parts.Count) files, `"$(Split-Path -Leaf $parts[0].File)`" to `"$(Split-Path -Leaf $parts[$parts.Count - 1].File)`""
+        Write-Host "[SUCCESS] `"$(Show-Name $item.Name)`" - saved as $($parts.Count) files, `"$(Show-Name (Split-Path -Leaf $parts[0].File))`" to `"$(Show-Name (Split-Path -Leaf $parts[$parts.Count - 1].File))`""
     } else {
-        Write-Host "[SUCCESS] `"$($item.Name)`" - saved as `"$(Split-Path -Leaf $parts[0].File)`""
+        Write-Host "[SUCCESS] `"$(Show-Name $item.Name)`" - saved as `"$(Show-Name (Split-Path -Leaf $parts[0].File))`""
     }
     Write-Host ''
     return $true
@@ -1086,7 +1196,7 @@ try {
             Write-Host '========================================================='
             Write-Host ''
             if ($one) {
-                Write-Host "    Video:  $($one.Name)"
+                Write-Host "    Video:  $(Show-Name $one.Name)"
                 if ($oneInfo.Duration -gt 0) { Write-Host "    Length: $(Format-Time $oneInfo.Duration)" }
             } else {
                 Write-Host "    Videos: $($files.Count) files"
@@ -1102,8 +1212,8 @@ try {
             if ($choice.Anim) { Write-Host '    [2]  Pictures come in moving .......  YES, every picture in a different way' }
             else              { Write-Host '    [2]  Pictures come in moving .......  No' }
             if (-not $one)        { Write-Host '    [3]  Name of the new file ..........  the name of each video + _slide' }
-            elseif ($choice.Name) { Write-Host "    [3]  Name of the new file ..........  $($choice.Name)$oneExt" }
-            else                  { Write-Host "    [3]  Name of the new file ..........  $($one.BaseName)_slide$oneExt" }
+            elseif ($choice.Name) { Write-Host "    [3]  Name of the new file ..........  $(Show-Name ($choice.Name + $oneExt))" }
+            else                  { Write-Host "    [3]  Name of the new file ..........  $(Show-Name ($one.BaseName + '_slide' + $oneExt))" }
             Write-Host "    [4]  Seconds for every picture .....  $(N $choice.Spf)"
             $sizeLabel = '         Size when it is done ..........  '
             $sizeText = Get-SizeText $sizeEstimate $choice.Split
